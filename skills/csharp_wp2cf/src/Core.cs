@@ -392,7 +392,7 @@ static class Json
                         }
                         else sb.Append(uni ? "\\ufffd" : "�"); // JSON_INVALID_UTF8_SUBSTITUTE
                     }
-                    else if (c >= 0x80 && (uni || c == ' ' || c == ' ')) sb.Append("\\u").Append(((int)c).ToString("x4"));
+                    else if (c >= 0x80 && (uni || c == '\u2028' || c == '\u2029')) sb.Append("\\u").Append(((int)c).ToString("x4"));
                     else sb.Append(c);
                     break;
             }
