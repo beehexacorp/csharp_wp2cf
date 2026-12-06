@@ -11,7 +11,7 @@ static partial class Pipeline
     const string HeadKeep="""link[rel=stylesheet], link[rel=preload], link[rel=preconnect], link[rel=dns-prefetch], link[rel=icon], link[rel="shortcut icon"], link[rel=apple-touch-icon], link[rel=modulepreload], style, script, noscript, meta[name=viewport], meta[name=theme-color], meta[name="google-site-verification"], meta[name="facebook-domain-verification"]""";
     const string StripSel="""#wpadminbar, link[rel=EditURI], link[rel=wlwmanifest], link[rel=pingback], link[rel=shortlink], link[rel="https://api.w.org/"], link[rel=profile], meta[name=generator], link[type="application/json+oembed"], link[type="text/xml+oembed"], link[rel=alternate][type="application/rss+xml"], link[rel=alternate][type="application/atom+xml"]""";
     const string TemplateClass=@"^(home|blog|archive|category|tag|author|date|search|single|page|attachment|error404|single-[a-z-]+|page-template[\w-]*|post-type-archive[\w-]*|[\w-]*sidebar[\w-]*|elementor-template[\w-]*|elementor-page|wp-custom-logo|wp-embed-responsive)$";
-    record Prepared(IDocument Doc,string Seo,string Title,string PageTitle,string[] Head,string[] Foot,string[] Forms,string BodyClass,string? Lang);
+    record Prepared(IDocument? Doc,string Seo,string Title,string PageTitle,string[] Head,string[] Foot,string[] Forms,string BodyClass,string? Lang);
     static string TextOf(string html)=>Dom(html).Body?.TextContent.Trim()??"";
     static string KindOf(string c)
     {
@@ -134,28 +134,28 @@ static partial class Pipeline
             if(ps.Length>1)
             {
                 var picks=new[]{ps[0],ps[ps.Length/2],ps[^1]}.Distinct().Select(Prepare).ToArray();var diffs=new List<(string,int)[]>();
-                foreach(var pair in picks.Skip(1))if(picks[0].Doc.Body is {} a&&pair.Doc.Body is {} b)Diff(a,b,picks[0].PageTitle,pair.PageTitle,[],diffs);
+                foreach(var pair in picks.Skip(1))if(picks[0].Doc?.Body is {} a&&pair.Doc?.Body is {} b)Diff(a,b,picks[0].PageTitle,pair.PageTitle,[],diffs);
                 loc=diffs.FirstOrDefault();
                 if(loc!=null)foreach(var d in diffs.Skip(1))loc=loc.Take(loc.Zip(d).TakeWhile(p=>p.First==p.Second).Count()).ToArray();
             }
             foreach(var p in ps.Where(p=>!refs.Contains(p)))
             {
-                var d=Prepare(p);var root=d.Doc.Body??throw Fail("Missing body for "+p);
+                var d=Prepare(p);var doc=d.Doc!;var root=doc.Body??throw Fail("Missing body for "+p);
                 IElement? n=loc is {Length:>0}?root:null;
                 if(loc!=null)foreach(var (sig,count) in loc)n=n?.Children.Where(e=>Sig(e)==sig).Skip(count).FirstOrDefault();
-                n??=new[]{"main","[role=main]","#main","#primary",".site-main","#content",".content-area"}.Select(s=>d.Doc.QuerySelector(s)).FirstOrDefault(x=>x!=null&&x.Closest("header,footer,nav")==null)??root;
+                n??=new[]{"main","[role=main]","#main","#primary",".site-main","#content",".content-area"}.Select(s=>doc.QuerySelector(s)).FirstOrDefault(x=>x!=null&&x.Closest("header,footer,nav")==null)??root;
                 string body;string? shell=null;
                 if(n==root)body=root.InnerHtml;
                 else
                 {
                     body=n.OuterHtml;
-                    n.Parent!.ReplaceChild(d.Doc.CreateComment("WP2CF-CONTENT"),n);
+                    n.Parent!.ReplaceChild(doc.CreateComment("WP2CF-CONTENT"),n);
                     var split=Norm(root.InnerHtml,d.PageTitle).Split("<!--WP2CF-CONTENT-->",2);
                     var before=split[0];var after=split.Length>1?split[1]:"";
                     shell=Hash36(before+after);
                     if(!shells.ContainsKey(shell))shells[shell]=new JsonObject{["before"]=before,["after"]=after,["sample"]=p};
                 }
-                prepared.Add((p,d,Relativize(body,hosts),shell));
+                prepared.Add((p,d with {Doc=null},Relativize(body,hosts),shell));
             }
         }
         var migrated=prepared.Select(p=>p.P.TrimEnd('/')).ToHashSet();

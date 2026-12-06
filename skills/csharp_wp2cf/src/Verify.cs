@@ -129,16 +129,17 @@ static partial class Pipeline
         }
         var empty=files.Where(f=>f.Value==0&&Has(f.Key,AssetExt,RegexOptions.IgnoreCase)).Select(f=>f.Key).ToArray();
         var big=files.Where(f=>f.Value>25*1024*1024).Select(f=>f.Key).ToArray();
-        var left=ArrayOf(Json.Vals(Json.At(Read(w,"assets"),"problems")).Where(x=>Sx(x,"status")=="too-large"));
+        var left=Json.StrArr(Json.Vals(Json.At(Read(w,"assets"),"problems")).Where(x=>Sx(x,"status")=="too-large").Select(x=>Sx(x,"path")));
         var forms=Json.Vals(Read(w,"index")).Where(i=>HasValue(i,"forms")).Select(i=>Sx(i,"permalink")).ToArray();
         var truncated=Json.Long(Json.At(crawl,"truncated"))??0;
+        JsonArray Examples(Dictionary<string,List<string>> map,int limit)=>new(map.Take(limit).Select(x=>
+            (JsonNode)new JsonObject{["target"]=x.Key,["on"]=Json.StrArr(x.Value)}).ToArray());
         var result=new JsonObject{["oldUrls"]=old.Count,["oldUrlsServed"]=old.Count-missing.Count,["coverage"]=old.Count==0?0:Math.Round(100.0*(old.Count-missing.Count)/old.Count,2),
-            ["missingOld"]=Json.StrArr(missing.Order(StringComparer.Ordinal)),["brokenInternal"]=broken.Count,["brokenInternalSample"]=new JsonObject(broken.Take(50).Select(x=>KeyValuePair.Create<string,JsonNode?>(x.Key,Json.StrArr(x.Value)))),
-            ["emptyFiles"]=Json.StrArr(empty),["tooLarge"]=Json.StrArr(big),["assetsLeftOnOrigin"]=left,["pagesWithForms"]=forms.Length,
-            ["pagesWithFormsSample"]=Json.StrArr(forms.Take(30)),["crawlTruncated"]=truncated,["queryLinks"]=queryLinks.Count,
-            ["queryLinkSample"]=new JsonObject(queryLinks.Take(50).Select(x=>KeyValuePair.Create<string,JsonNode?>(x.Key,Json.StrArr(x.Value)))),
-            ["distFiles"]=files.Count};
+            ["missingOld"]=Json.StrArr(missing.Order(StringComparer.Ordinal).Take(200)),["goneOnOld"]=Json.StrArr(gone.Take(100)),["crawlTruncated"]=truncated,
+            ["brokenInternal"]=broken.Count,["queryLinks"]=queryLinks.Count,["queryLinksSample"]=Examples(queryLinks,50),["brokenSample"]=Examples(broken,100),
+            ["emptyFiles"]=Json.StrArr(empty.Take(100)),["distFiles"]=files.Count,["fileLimitOk"]=files.Count<=20000,["filesOver25MB"]=Json.StrArr(big),
+            ["assetsLeftOnOrigin"]=left,["pagesWithForms"]=forms.Length,["redirects"]=routes.Length};
         Save(w,"verify",result);Print(result);
-        return missing.Count>0||big.Length>0||empty.Length>0||truncated>0||(strict&&(broken.Count>0||queryLinks.Count>0))?1:0;
+        return missing.Count>0||big.Length>0||empty.Length>0||truncated>0||files.Count>20000||(strict&&broken.Count>0)||(!sample&&queryLinks.Count>0)?1:0;
     }
 }
