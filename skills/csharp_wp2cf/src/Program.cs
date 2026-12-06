@@ -57,10 +57,10 @@ static partial class Pipeline
         if(name==""||!Has(name,"^[a-z0-9][a-z0-9-]{0,62}$"))throw Fail("invalid preview Worker name");
         var path=Safe(w.Root,"wrangler.preview-"+Guid.NewGuid().ToString("N")+".json");
         WriteJson(path,new JsonObject{["name"]=name,["compatibility_date"]=Sx(config,"compatibility_date","2026-11-01"),["workers_dev"]=true,
-            ["assets"]=Json.C(Json.At(config,"assets")),["routes"]=new JsonArray()});
+            ["assets"]=new JsonObject{["directory"]="./dist",["not_found_handling"]="404-page",
+                ["html_handling"]=Sx(Json.At(config,"assets"),"html_handling","auto-trailing-slash")},["routes"]=new JsonArray()});
         var r=await Run("npx",["--yes","wrangler@4","deploy","--config",path],w.Root);
-        // Keep the full Wrangler output private to the caller's workspace and do not log credentials.
-        if(r.Code!=0)throw Fail("Wrangler preview deployment failed");
+        if(r.Code!=0)throw Fail($"Wrangler preview deployment failed (exit {r.Code})");
         return R(@"https://[a-z0-9.-]+\.workers\.dev").Match(r.Output).Value is {Length:>0} url?url:null;
     }
     static async Task<int> Migrate(Args a)

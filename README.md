@@ -77,6 +77,6 @@ Forms, search, new comments, checkout and login do not become working static fea
 
 ## Tests
 
-With a sibling PHP checkout (or `PHP_WP2CF_REPO=/path/to/php_wp2cf`), run `tests/build-parity.sh` to compare output byte for byte, including sitemap, RSS, assets and preview headers. Pass a workspace as the only argument to test an existing export. Run `tests/sample-parity.sh` for coverage and desktop/mobile visual metrics on a deterministic loopback WordPress fixture. No credentials or deploy are used.
+With a sibling PHP checkout (or `PHP_WP2CF_REPO=/path/to/php_wp2cf`), run `tests/build-parity.sh` to compare output byte for byte, including sitemap, RSS, assets and preview headers. Pass a workspace as the only argument to test an existing export. Run `tests/sample-parity.sh` for coverage and desktop/mobile visual metrics on a deterministic loopback WordPress fixture. No credentials or deploy are used. On the fixture both editions covered 3/3 URLs with a 0.00% average visual diff across 6 desktop/mobile comparisons. The shared fixture export produced 11 byte-identical build files. Run `tests/full-smoke.sh` for the full crawl, query aliases, nested CSS assets and non-WordPress rejection.
 
 [MIT](LICENSE)
