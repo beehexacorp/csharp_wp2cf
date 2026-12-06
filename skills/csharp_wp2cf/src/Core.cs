@@ -123,7 +123,6 @@ static class P
     public static void WriteFile(string p, string v) { Directory.CreateDirectory(Path.GetDirectoryName(p)!); File.WriteAllText(p, v, Utf8); }
     public static void WriteBytes(string p, byte[] v) { Directory.CreateDirectory(Path.GetDirectoryName(p)!); File.WriteAllBytes(p, v); }
     public static void WriteJson(string p, JsonNode? v) => WriteFile(p, Json.Enc(v, pretty: true) + "\n");
-    public static void RmDir(string d) { if (Directory.Exists(d)) Directory.Delete(d, true); }
     /// <summary>All files below dir: relative path ('/a/b') => size, sorted.</summary>
     public static SortedDictionary<string, long> ListFiles(string dir)
     {
@@ -219,7 +218,19 @@ static class P
         if (u == null) return null;
         var p = ResolveUrl(u, @base);
         if (p == null || !hosts.Contains(p.Host!)) return null;
-        return RawUrlDecode(p.Path!);
+        return DecodedPath(p.Path!);
+    }
+
+    static string? DecodedPath(string p)
+    {
+        var decoded=RawUrlDecode(p);
+        if(decoded.Contains('\\')||decoded.Any(char.IsControl))return null;
+        var parts=new List<string>();
+        foreach(var part in decoded.Split('/'))
+            if(part==".."){if(parts.Count>1)parts.RemoveAt(parts.Count-1);}
+            else if(part!=".")parts.Add(part);
+        var result=string.Join('/',parts);
+        return "/"+result.TrimStart('/');
     }
 
     public const string ContentQuery = @"^(query-[0-9]+-page|paged|page|page_id|p|cat|tag|author|m|year|monthnum|day|cpage|e-page-[A-Za-z0-9_-]+|product-page)$";
@@ -232,7 +243,8 @@ static class P
         var kept = ParseStrPairs(p.Query!).Where(kv => Has(kv.Item1, ContentQuery) && Has(kv.Item2, "^[A-Za-z0-9_-]+$")).ToList();
         if (kept.Count == 0) return null;
         kept = kept.OrderBy(kv => kv.Item1, StringComparer.Ordinal).ToList();
-        var basePath = RawUrlDecode(p.Path!);
+        var basePath = DecodedPath(p.Path!);
+        if(basePath==null)return null;
         var key = string.Join('&', kept.Select(kv => kv.Item1 + "=" + kv.Item2));
         var dir = basePath.EndsWith('/') ? basePath : basePath + "/";
         var to = dir + string.Concat(kept.Select(kv => Has(kv.Item1, "^(paged|page)$") ? $"page/{kv.Item2}/" : $"{kv.Item1}/{kv.Item2}/"));
