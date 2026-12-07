@@ -1,113 +1,101 @@
+// Step 4 — static build (build.php). content/pages/**/*.html + content/_data/*.json + public/ → dist/.
 using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using static Wp2cf.P;
-
 namespace Wp2cf;
 
 static partial class Pipeline
 {
-    static string Sx(JsonNode? n, string k, string fallback = "") => Json.Str(Json.At(n,k)) ?? fallback;
-    static bool HasValue(JsonNode? n, string k) => Json.Truthy(Json.At(n,k));
-    static JsonNode? Read(Ws w, string name) => ReadJson($"{w.Root}/migration/{name}.json");
-    static void Save(Ws w,string name, JsonNode? n) => WriteJson($"{w.Root}/migration/{name}.json", n);
-    static string EncodePath(string path) => string.Join('/', path.Split('/').Select(RawUrlEncode));
-    static string Safe(string root, string path)
+    static int Build(Ws ws, bool previewFlag)
     {
-        if (path.Contains('\\') || path.Any(char.IsControl) || path.Split('/').Any(x => x is "." or ".."))
-            throw Fail($"unsafe workspace path: {path}");
-        string dest = Path.GetFullPath(Path.Combine(root, path.TrimStart('/')));
-        string cur = Path.GetPathRoot(dest)!;
-        foreach (var part in dest[cur.Length..].Split('/'))
-        {
-            cur = Path.Combine(cur, part);
-            if (new FileInfo(cur).LinkTarget != null)
-                throw Fail($"symlink in output path: {cur}");
-        }
-        return dest;
-    }
-    static string Env(string key) => Environment.GetEnvironmentVariable(key) ?? "";
-    static void Print(JsonNode? n) => Console.WriteLine(Json.Enc(n, true));
-    static Ws Out(Args a, bool required = false) => Workspace(Path.GetFullPath(a.Get("out") ?? (required ? throw Fail("--out is required",2) : ".")));
-    static JsonNode SurveyOf(Ws w)
-    {
-        var result = ReadJson(w.Survey) ?? throw Fail("run survey first");
-        if (Json.At(result,"isWordPress") is JsonValue v && v.TryGetValue<bool>(out var wp) && !wp)
-            throw Fail($"not a WordPress site (see {w.Survey})", 3);
-        return result;
-    }
+        var preview = previewFlag || Environment.GetEnvironmentVariable("PUBLIC_PREVIEW") == "1";
+        var dist = ws.Root + "/dist";
+        var site = ReadJson(ws.Data + "/site.json") ?? throw Fail("no content/_data/site.json — run export.php first");
+        var shells = ReadJson(ws.Data + "/shells.json") ?? new JsonArray();
+        var fragments = ReadJson(ws.Data + "/fragments.json") ?? new JsonArray();
 
-    static int Build(Ws w, bool preview)
-    {
-        preview |= Env("PUBLIC_PREVIEW") == "1";
-        var site = ReadJson(w.Data+"/site.json") ?? throw Fail("no content/_data/site.json — run export first");
-        var shells = ReadJson(w.Data+"/shells.json");
-        var fragments = ReadJson(w.Data+"/fragments.json");
-        var items = ListFiles(w.Content+"/pages").Keys.Where(p=>p.EndsWith(".html")).Select(p =>
+        var items = new List<JsonObject>();
+        foreach (var rel in ListFiles(ws.Content + "/pages").Keys)
         {
-            var (fm,body) = ParseFrontmatter(File.ReadAllText(w.Content+"/pages"+p));
+            if (!rel.EndsWith(".html")) continue;
+            var (fm, body) = ParseFrontmatter(File.ReadAllText(ws.Content + "/pages" + rel));
+            if (!HasValue(fm, "permalink")) continue;
             if (!fm.ContainsKey("body")) fm["body"] = body.TrimEnd('\n');
-            return fm;
-        }).Where(x => HasValue(x,"permalink")).OrderBy(x=>Sx(x,"permalink"),StringComparer.Ordinal).ToList();
-        var defaultShell = items.Where(i=>HasValue(i,"shell")).GroupBy(i=>Sx(i,"shell")).OrderByDescending(g=>g.Count()).Select(g=>Json.At(shells,g.Key)).FirstOrDefault();
-        string Frag(JsonNode? ids) => string.Join('\n', Json.Strings(ids).Select(id=>Sx(fragments,id)));
-        string Render(JsonObject i, JsonNode? fallback)
-        {
-            var permalink = Sx(i,"permalink");
-            var shell = HasValue(i,"fullBody") ? null : Json.At(shells,Sx(i,"shell")) ?? fallback;
-            var title = EscHtml(Sx(i,"title"));
-            string Fill(string h) => Rx(h, @"(<li[^>]*class="")([^""]*)(""[^>]*>\s*<a[^>]*href=""" + Regex.Escape(permalink) + @""")",m=>
-                m.Groups[1].Value+m.Groups[2].Value+" current-menu-item current_page_item"+R("<a").Replace(m.Groups[3].Value,"<a aria-current=\"page\"",1))
-                .Replace("<!--WP2CF-TITLE-->",title);
-            string alias = !HasValue(i,"queryAliases") ? "" :
-                """<script id="wp2cf-query-alias">(function(m){var q=location.search.slice(1).split('&').filter(function(x){return /^(query-\d+-page|paged|page|page_id|p|cat|tag|author|m|year|monthnum|day|cpage|e-page-[\w-]+|product-page)=[\w-]+$/.test(x)}).sort().join('&');if(q&&m[q])location.replace(m[q]+location.hash)})("""
-                + Json.Enc(i["queryAliases"],escapeUnicode:true).Replace("<","\\u003c") + ")</script>\n";
-            var seo = Or(Sx(i,"seo"),"<title>"+EscHtml(Sx(i,"title",Sx(site,"name")))+"</title>");
-            return $"<!doctype html>\n<html lang=\"{Attr(Sx(i,"lang",Sx(site,"lang","en")))}\">\n<head>\n<meta charset=\"utf-8\" />\n"
-                + alias + (preview ? "<meta name=\"robots\" content=\"noindex, nofollow\" />\n" : "")
-                + $"{seo}\n{Frag(i["head"])}\n</head>\n<body class=\"{Attr(Sx(i,"bodyClass"))}\">\n"
-                + $"{Fill(Sx(shell,"before"))}{Sx(i,"body")}{Fill(Sx(shell,"after"))}\n{Frag(i["foot"])}\n</body>\n</html>\n";
+            items.Add(fm);
         }
-        var dist = Safe(w.Root,"dist");
-        // Stage the output, then retain any previous build as a sibling backup.
-        var stage = Safe(w.Root,"dist-build-"+Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(stage);
-        foreach (var rel in ListFiles(w.Public).Keys)
+        items = [.. items.OrderBy(x => Sx(x, "permalink"), ByteOrder.I)];
+
+        // most used shell — for pages that have none (404, new pages); ties: the first one seen (arsort is stable)
+        var counts = new List<(string Id, int N)>();
+        foreach (var i in items) if (HasValue(i, "shell")) { var id = Sx(i, "shell"); var k = counts.FindIndex(c => c.Id == id); if (k < 0) counts.Add((id, 1)); else counts[k] = (id, counts[k].N + 1); }
+        JsonNode? defaultShell = counts.Count > 0 ? Json.At(shells, counts.OrderByDescending(c => c.N).First().Id) : JObj(("before", ""), ("after", ""));
+
+        string MarkCurrent(string html, string permalink) =>
+            R(@"(<li[^>]*class="")([^""]*)(""[^>]*>\s*<a[^>]*href=""" + Regex.Escape(permalink) + @""")").Replace(html, m =>
+                m.Groups[1].Value + m.Groups[2].Value + " current-menu-item current_page_item" + new Regex("<a").Replace(m.Groups[3].Value, "<a aria-current=\"page\"", 1));
+        string Frag(JsonNode? ids) => string.Join("\n", Json.Vals(ids).Select(id => Json.Str(Json.At(fragments, Json.Str(id) ?? "")) ?? ""));
+
+        string Render(JsonObject it, JsonNode? defShell)
         {
-            var dest = Safe(stage,rel);
-            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-            File.Copy(w.Public+rel,dest);
+            JsonNode? shell = HasValue(it, "fullBody") ? JObj(("before", ""), ("after", ""))
+                : (HasValue(it, "shell") && Json.At(shells, Sx(it, "shell")) != null ? Json.At(shells, Sx(it, "shell")) : defShell);
+            var title = EscHtml(Sx(it, "title"));
+            var permalink = Sx(it, "permalink");
+            string Fill(string h) => MarkCurrent(h, permalink).Replace("<!--WP2CF-TITLE-->", title);
+            var html = Fill(Sx(shell, "before")) + Sx(it, "body") + Fill(Sx(shell, "after"));
+            var alias = "";
+            if (HasValue(it, "queryAliases"))
+            {
+                var json = Json.Enc(it["queryAliases"], escapeUnicode: true);
+                alias = "<script id=\"wp2cf-query-alias\">(function(m){var q=location.search.slice(1).split('&').filter(function(x){return /^(query-\\d+-page|paged|page|page_id|p|cat|tag|author|m|year|monthnum|day|cpage|e-page-[\\w-]+|product-page)=[\\w-]+$/.test(x)}).sort().join('&');if(q&&m[q])location.replace(m[q]+location.hash)})(" + json + ")</script>";
+            }
+            var seo = HasValue(it, "seo") ? Sx(it, "seo") : "<title>" + EscHtml(Sn(it, "title") ?? Sx(site, "name")) + "</title>";
+            return "<!doctype html>\n<html lang=\"" + P.Attr(Sn(it, "lang") ?? Sn(site, "lang") ?? "en") + "\">\n<head>\n<meta charset=\"utf-8\" />\n"
+                + (alias != "" ? alias + "\n" : "") + (preview ? "<meta name=\"robots\" content=\"noindex, nofollow\" />\n" : "")
+                + seo + "\n" + Frag(it["head"]) + "\n</head>\n<body class=\"" + P.Attr(Sx(it, "bodyClass")) + "\">\n"
+                + html + "\n" + Frag(it["foot"]) + "\n</body>\n</html>\n";
         }
-        foreach (var i in items) WriteFile(Safe(stage,Sx(i,"permalink").TrimEnd('/')+"/index.html"),Render(i,defaultShell));
-        var basePath = Sx(site,"basePath","/");
-        var home = items.FirstOrDefault(i=>Sx(i,"permalink")==basePath) ?? items.FirstOrDefault() ?? [];
-        var name = Sx(site,"name");
-        WriteFile(Safe(stage,"404.html"),Render(new JsonObject
+
+        if (Directory.Exists(dist)) Directory.Delete(dist, true);
+        Directory.CreateDirectory(dist);
+        CopyTree(ws.Public, dist);
+        foreach (var it in items)
         {
-            ["permalink"]="/404/", ["title"]="404 – "+name, ["head"]=Json.C(home["head"]), ["foot"]=Json.C(home["foot"]),
-            ["lang"]=Json.C(home["lang"]), ["bodyClass"]="error404", ["fullBody"]=true,
-            ["seo"]=$"<title>{EscHtml("404 – "+name)}</title><meta name=\"robots\" content=\"noindex\">",
-            ["body"]=$"<section class=\"error-404 not-found\" style=\"padding:4rem 1rem;text-align:center\"><h1 class=\"page-title\">404</h1><p>Page not found.</p><p><a href=\"{Attr(basePath)}\">← {EscHtml(name)}</a></p></section>"
-        },null));
-        var origin = Sx(site,"origin").TrimEnd('/');
-        const string xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
-        var urls = items.Where(i=>!Has(Sx(i,"seo"),"""<meta[^>]+name=["']robots["'][^>]+noindex""",RegexOptions.IgnoreCase) && !HasValue(i,"queryOf") && !Has(Sx(i,"permalink"),@"/page/\d+/?$")).Select(i=>
+            var dir = Trim(Sx(it, "permalink"), "/");
+            WriteFile(dist + "/" + (dir == "" ? "" : dir + "/") + "index.html", Render(it, defaultShell));
+        }
+        var basePath = Sx(site, "basePath");
+        var home = items.FirstOrDefault(i => Sx(i, "permalink") == basePath) ?? items.FirstOrDefault() ?? [];
+        var name = Sx(site, "name");
+        WriteFile(dist + "/404.html", Render(new JsonObject
         {
-            var date = Sx(i,"modified",Sx(i,"date"));
-            return $"<url><loc>{EscHtml(origin+EncodePath(Sx(i,"permalink")))}</loc>"+(date.Length==0?"":$"<lastmod>{date[..Math.Min(10,date.Length)]}</lastmod>")+"</url>";
+            ["permalink"] = "/404/", ["title"] = "404 – " + name, ["head"] = Json.C(home["head"]) ?? new JsonArray(), ["foot"] = Json.C(home["foot"]) ?? new JsonArray(),
+            ["lang"] = Json.C(home["lang"]), ["bodyClass"] = "error404",
+            ["seo"] = "<title>" + EscHtml("404 – " + name) + "</title><meta name=\"robots\" content=\"noindex\">",
+            ["body"] = "<section class=\"error-404 not-found\" style=\"padding:4rem 1rem;text-align:center\"><h1 class=\"page-title\">404</h1><p>Page not found.</p><p><a href=\"" + P.Attr(basePath) + "\">← " + EscHtml(name) + "</a></p></section>",
+        }, JObj(("before", ""), ("after", ""))));
+
+        string AbsUrl(string p) => Sx(site, "origin").TrimEnd('/') + EncPath(p);
+        var urls = new List<string>();
+        foreach (var i in items)
+        {
+            if (Has(Sx(i, "seo"), @"<meta[^>]+name=[""']robots[""'][^>]+noindex", RegexOptions.IgnoreCase) || HasValue(i, "queryOf") || Has(Sx(i, "permalink"), @"/page/\d+/?$")) continue;
+            var lm = Sn(i, "modified") ?? Sn(i, "date");
+            urls.Add("<url><loc>" + EscHtml(AbsUrl(Sx(i, "permalink"))) + "</loc>" + (!Falsy(lm) ? "<lastmod>" + SubstrBytes(lm!, 10) + "</lastmod>" : "") + "</url>");
+        }
+        WriteFile(dist + "/sitemap.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n" + string.Join("\n", urls) + "\n</urlset>\n");
+        var posts = items.Where(i => Sx(i, "kind") == "post" && HasValue(i, "date")).OrderByDescending(i => Sx(i, "date"), ByteOrder.I).Take(20);
+        var entries = posts.Select(p =>
+        {
+            var l = AbsUrl(Sx(p, "permalink"));
+            var t = DateTimeOffset.TryParse(Sx(p, "date"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var d) ? d.UtcDateTime : DateTime.UnixEpoch;
+            return "<item><title>" + EscHtml(Sx(p, "title")) + $"</title><link>{l}</link><guid>{l}</guid><pubDate>" + t.ToString("ddd, dd MMM yyyy HH:mm:ss", CultureInfo.InvariantCulture) + " GMT</pubDate><description>" + EscHtml(Sx(p, "excerpt")) + "</description></item>";
         });
-        WriteFile(Safe(stage,"sitemap.xml"),xml+"<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n"+string.Join('\n',urls)+"\n</urlset>\n");
-        var entries = items.Where(i=>Sx(i,"kind")=="post" && HasValue(i,"date")).OrderByDescending(i=>Sx(i,"date"),StringComparer.Ordinal).Take(20).Select(i=>
-        {
-            var url = origin+EncodePath(Sx(i,"permalink"));
-            var date = DateTimeOffset.TryParse(Sx(i,"date"),CultureInfo.InvariantCulture,DateTimeStyles.AssumeUniversal,out var d) ? d : DateTimeOffset.UnixEpoch;
-            return $"<item><title>{EscHtml(Sx(i,"title"))}</title><link>{url}</link><guid>{url}</guid><pubDate>{date.UtcDateTime:R}</pubDate><description>{EscHtml(Sx(i,"excerpt"))}</description></item>";
-        });
-        WriteFile(Safe(stage,"feed.xml"),xml+$"<rss version=\"2.0\"><channel><title>{EscHtml(name)}</title><link>{EscHtml(origin+basePath)}</link><description>{EscHtml(Sx(site,"description"))}</description>\n"+string.Join('\n',entries)+"\n</channel></rss>\n");
-        if (preview) File.AppendAllText(Safe(stage,"_headers"),"\n/*\n  X-Robots-Tag: noindex, nofollow\n");
-        if (Directory.Exists(dist)) Directory.Move(dist,Safe(w.Root,"dist-previous-"+Guid.NewGuid().ToString("N")));
-        Directory.Move(stage,dist);
-        Print(new JsonObject { ["pages"]=items.Count, ["dist"]=dist, ["preview"]=preview });
+        WriteFile(dist + "/feed.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\"><channel><title>" + EscHtml(name) + "</title><link>" + EscHtml(Sx(site, "origin").TrimEnd('/') + basePath) + "</link><description>" + EscHtml(Sx(site, "description")) + "</description>\n" + string.Join("\n", entries) + "\n</channel></rss>\n");
+        if (preview) File.AppendAllText(dist + "/_headers", "\n/*\n  X-Robots-Tag: noindex, nofollow\n");
+        Log($"built {items.Count} pages → {dist}" + (preview ? " (preview, noindex)" : ""));
+        Console.WriteLine(Json.Enc(new JsonObject { ["pages"] = items.Count, ["dist"] = dist, ["preview"] = preview }, escapeSlashes: true));
         return 0;
     }
 }

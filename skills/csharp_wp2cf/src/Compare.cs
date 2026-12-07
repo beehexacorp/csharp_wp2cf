@@ -14,26 +14,36 @@ static partial class Pipeline
     {
         var origin=Sx(ReadJson(w.Survey),"origin");
         if(origin=="")throw Fail("run survey first",2);
-        var output=Safe(w.Root,"migration/compare");
+        var output=w.Root+"/migration/compare";
+        if(Directory.Exists(output))Directory.Delete(output,true);
         Directory.CreateDirectory(output);
-        var shots=Safe(output,"shots-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(shots);
+        var shots=Path.Combine(Path.GetTempPath(),"wp2cf-compare-"+Environment.ProcessId+"-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(shots);
         var index=Json.Vals(Read(w,"index")).ToArray();
-        var query=StringMap(Json.At(Read(w,"crawl"),"queries"));
-        var paths=a.Get("paths")?.Split(',',StringSplitOptions.RemoveEmptyEntries)
-            ?? new[]{Sx(ReadJson(w.Data+"/site.json"),"basePath","/")}.Concat(index.GroupBy(i=>Sx(i,"kind")).Select(g=>Sx(g.First(),"permalink")))
-                .Concat(index.Select(i=>Sx(i,"permalink")).Take(a.Int("n",12))).Distinct().ToArray();
-        if(!a.Has("paths"))
+        var query=StrMap(Json.At(Read(w,"crawl"),"queries"));
+        string[] paths;
+        if(!Falsy(a.Get("paths")))paths=a.Get("paths")!.Split(',');
+        else
         {
-            var required=1+index.Select(i=>Sx(i,"kind")).Distinct().Count();
-            paths=paths.Take(Math.Max(required,a.Int("n",12))).ToArray();
+            // same pages as compare.php: base path, the first page of each kind, then mt_srand(7)/mt_rand picks
+            var n=a.Int("n",12);
+            var set=new List<string>();
+            void AddP(string p){if(!set.Contains(p))set.Add(p);}
+            AddP(Sn(ReadJson(w.Data+"/site.json"),"basePath")??"/");
+            var byKind=new OrderedDictionary<string,string>();
+            foreach(var i in index){var k=Sx(i,"kind");if(!byKind.ContainsKey(k))byKind[k]=Sx(i,"permalink");}
+            foreach(var p in byKind.Values)AddP(p);
+            var rest=index.Select(i=>Sx(i,"permalink")).Where(p=>!set.Contains(p)).ToList();
+            var rng=new MtRand(7);
+            while(set.Count<n&&rest.Count>0){var k=rng.Range(0,rest.Count-1);var p=rest[k];rest.RemoveAt(k);AddP(p);}
+            paths=[..set];
         }
         const string mobile="Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1";
         var jobs=new List<Shot>();
         foreach(var (viewport,width,ua) in new (string,int,string?)[]{("desktop",1366,null),("mobile",390,mobile)})
         foreach(var p in paths)
         {
-            jobs.Add(new(p,viewport,width,ua,URLFor(origin.TrimEnd('/'),query.GetValueOrDefault(p,p)),shots+"/"+jobs.Count+"-old.png"));
-            jobs.Add(new(p,viewport,width,ua,URLFor(target.TrimEnd('/'),p),shots+"/"+jobs.Count+"-new.png"));
+            jobs.Add(new(p,viewport,width,ua,origin.TrimEnd('/')+OldEnc(query.GetValueOrDefault(p)??p),shots+"/"+jobs.Count+"-old.png"));
+            jobs.Add(new(p,viewport,width,ua,target.TrimEnd('/')+EncPath(p),shots+"/"+jobs.Count+"-new.png"));
         }
         var jobsFile=shots+"/jobs.json";
         WriteJson(jobsFile,new JsonArray(jobs.Select(j=>(JsonNode)new JsonObject{["url"]=j.Url,["width"]=j.Width,["height"]=900,["ua"]=j.Ua,["out"]=j.Out}).ToArray()));
@@ -96,7 +106,7 @@ static partial class Pipeline
                     else{int gray=200+(r+g+b)/15;image.Put(px+width*2+20,py,gray,gray,gray);}
                 }
                 var name=(old.Path.Trim('/')==""?"home":Slugify(old.Path))+"-"+old.Viewport+".png";
-                image.Save(Safe(output,name));row["diffPct"]=Math.Round(100.0*changed/(width*h),2,MidpointRounding.AwayFromZero);
+                image.Save(output+"/"+name);row["diffPct"]=Math.Round(100.0*changed/(width*h),2,MidpointRounding.AwayFromZero);
                 row["heightOld"]=h1;row["heightNew"]=h2;row["image"]="migration/compare/"+name;
             }
             catch(Exception e) when(e is IOException or InvalidDataException or OverflowException){row["error"]=e.Message;}
@@ -104,11 +114,48 @@ static partial class Pipeline
             Log($"{old.Viewport} {old.Path}: {Sx(row,"diffPct","screenshot failed")}");
         }
         rows=rows.OrderByDescending(r=>r["diffPct"]?.GetValue<double>()??999).ToList();
-        WriteJson(output+"/report.json",ArrayOf(rows));
+        WriteJson(output+"/report.json",new JsonArray([..rows]));
         var d=rows.Where(r=>r["diffPct"]!=null).ToArray();
         Print(new JsonObject{["samples"]=rows.Count,["avgDiffPct"]=d.Length==0?null:JsonValue.Create(Math.Round(d.Average(r=>r["diffPct"]!.GetValue<double>()),2)),
-            ["worst"]=ArrayOf(rows.Take(6))});
+            ["worst"]=new JsonArray([..rows.Take(6).Select(r=>r.DeepClone())])});
         return d.Length==rows.Count&&d.Length>0?0:1;
+    }
+
+    static string OldEnc(string old){var parts=old.Split('?',2);return EncPath(parts[0])+(parts.Length==2?"?"+parts[1]:"");}
+    /// <summary>PHP 7.1+ mt_srand($seed) / mt_rand($min, $max): MT19937 with PHP's unbiased range reduction.</summary>
+    sealed class MtRand
+    {
+        readonly uint[] s=new uint[624];int left,next;
+        public MtRand(uint seed)
+        {
+            s[0]=seed;
+            for(uint i=1;i<624;i++)s[i]=unchecked(1812433253u*(s[i-1]^(s[i-1]>>30))+i);
+            Reload();
+        }
+        static uint Twist(uint m,uint u,uint v)=>m^(((u&0x80000000u)|(v&0x7fffffffu))>>1)^((uint)(-(int)(v&1u))&0x9908b0dfu);
+        void Reload()
+        {
+            for(int i=0;i<624-397;i++)s[i]=Twist(s[i+397],s[i],s[i+1]);
+            for(int i=624-397;i<623;i++)s[i]=Twist(s[i-227],s[i],s[i+1]);
+            s[623]=Twist(s[396],s[623],s[0]);
+            left=624;next=0;
+        }
+        public uint U32()
+        {
+            if(left==0)Reload();
+            left--;
+            uint y=s[next++];
+            y^=y>>11;y^=(y<<7)&0x9d2c5680u;y^=(y<<15)&0xefc60000u;
+            return y^(y>>18);
+        }
+        public int Range(int lo,int hi)
+        {
+            uint umax=(uint)(hi-lo);uint r=U32();
+            if(umax==uint.MaxValue)return (int)(r+lo);
+            umax++;
+            if((umax&(umax-1))!=0){uint limit=uint.MaxValue-(uint.MaxValue%umax)-1;while(r>limit)r=U32();}
+            return (int)(r%umax)+lo;
+        }
     }
 
     // Browser screenshots are non-interlaced 8-bit RGB/RGBA PNGs. Keep the pixel comparison in .NET.
@@ -218,9 +265,10 @@ static partial class Pipeline
             try
             {
                 var path=RawUrlDecode(ctx.Request.Url?.AbsolutePath??"/");
-                var file=Safe(root,path);
-                if(Directory.Exists(file))file=Safe(file,"index.html");
-                if(!File.Exists(file)){ctx.Response.StatusCode=404;file=Safe(root,"404.html");}
+                if(path.Split('/').Contains(".."))path="/";
+                var file=root+path;
+                if(Directory.Exists(file))file=Path.Combine(file,"index.html");
+                if(!File.Exists(file)){ctx.Response.StatusCode=404;file=root+"/404.html";}
                 ctx.Response.Headers["X-Robots-Tag"]="noindex, nofollow";
                 if(!File.Exists(file))return;
                 ctx.Response.ContentType=Path.GetExtension(file).ToLowerInvariant() switch

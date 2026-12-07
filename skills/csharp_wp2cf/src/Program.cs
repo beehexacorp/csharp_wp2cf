@@ -32,19 +32,6 @@ static partial class Pipeline
                 Environment.SetEnvironmentVariable(kv[0],kv[1]);
         }
     }
-    static int Summary(Ws w,string? preview=null)
-    {
-        var s=ReadJson(w.Survey);var e=Read(w,"export");var v=Read(w,"verify");var c=Json.Vals(ReadJson(w.Root+"/migration/compare/report.json")).ToArray();
-        var d=c.Where(x=>Json.At(x,"diffPct")!=null).ToArray();
-        JsonNode visual=d.Length>0?new JsonObject{["avgDiffPct"]=Math.Round(d.Average(x=>Json.At(x,"diffPct")!.GetValue<double>()),2),
-            ["worst"]=Json.StrArr(d.Take(5).Select(x=>$"{Sx(x,"viewport")} {Sx(x,"path")} {Sx(x,"diffPct")}%"))}
-            :JsonValue.Create(c.FirstOrDefault() is {} first?(HasValue(first,"skipped")?"skipped: "+Sx(first,"reason"):"no screenshots succeeded (see migration/compare/report.json)"):"skipped")!;
-        Print(new JsonObject{["workspace"]=w.Root,["mode"]=HasValue(e,"sample")?"sample (3 pages)":"full",["preview"]=preview,["origin"]=Json.C(Json.At(s,"origin")),
-            ["risks"]=Json.C(Json.At(s,"risks")),["export"]=e,["coverage"]=Json.C(Json.At(v,"coverage")),["missingOld"]=Json.Vals(Json.At(v,"missingOld")).Count(),
-            ["brokenInternal"]=Json.C(Json.At(v,"brokenInternal")),["assetsLeftOnOrigin"]=Json.Vals(Json.At(v,"assetsLeftOnOrigin")).Count(),
-            ["pagesWithForms"]=Json.C(Json.At(v,"pagesWithForms")),["visual"]=visual});
-        return 0;
-    }
     static async Task<string?> Deploy(Ws w,string mode)
     {
         if(mode!="preview")throw Fail("only preview deployment is supported in this early release",2);
@@ -52,10 +39,10 @@ static partial class Pipeline
         if(Env("CLOUDFLARE_API_TOKEN")=="")throw Fail("preview deploy requires an existing Cloudflare API token",2);
         Build(w,true);
         if(Verify(w,false)!=0)throw Fail("verification failed, preview not deployed");
-        var config=Jsonc(Safe(w.Root,"wrangler.jsonc"))??throw Fail("run scaffold first");
+        var config=Jsonc(w.Root+"/wrangler.jsonc")??throw Fail("run scaffold first");
         var name=Sx(Json.At(config,"env","preview"),"name");
         if(name==""||!Has(name,"^[a-z0-9][a-z0-9-]{0,62}$"))throw Fail("invalid preview Worker name");
-        var path=Safe(w.Root,"wrangler.preview-"+Guid.NewGuid().ToString("N")+".json");
+        var path=w.Root+"/wrangler.preview-"+Guid.NewGuid().ToString("N")+".json";
         WriteJson(path,new JsonObject{["name"]=name,["compatibility_date"]=Sx(config,"compatibility_date","2026-11-01"),["workers_dev"]=true,
             ["assets"]=new JsonObject{["directory"]="./dist",["not_found_handling"]="404-page",
                 ["html_handling"]=Sx(Json.At(config,"assets"),"html_handling","auto-trailing-slash")},["routes"]=new JsonArray()});
@@ -63,26 +50,47 @@ static partial class Pipeline
         if(r.Code!=0)throw Fail($"Wrangler preview deployment failed (exit {r.Code})");
         return R(@"https://[a-z0-9.-]+\.workers\.dev").Match(r.Output).Value is {Length:>0} url?url:null;
     }
+    /// <summary>run.sh: survey → export → scaffold → build → verify → local server + compare → optional preview deploy → summary.</summary>
     static async Task<int> Migrate(Args a)
     {
-        var input=a.Pos.FirstOrDefault()??throw Fail("migrate requires a WordPress URL",2);
-        if(!Uri.TryCreate(UrlInput(input),UriKind.Absolute,out var uri)||uri.Host=="")throw Fail("invalid WordPress URL",2);
-        var ws=a.Pos.Skip(1).FirstOrDefault()??Path.Combine(Or(Env("WP2CF_WORKSPACE"),Path.Combine(Directory.GetCurrentDirectory(),"wp2cf-sites"))!,uri.Host.StartsWith("www.")?uri.Host[4..]:uri.Host);
-        var w=Workspace(Path.GetFullPath(ws));
-        var code=await Survey(input,w);if(code!=0)return code;
-        await Export(w,a,!a.Flag("full"));
-        Scaffold(w,a);
-        Build(w,true);
-        var verification=Verify(w,false);
+        var url=a.Pos.FirstOrDefault()??throw Fail("usage: wp2cf migrate <wordpress-url> [workspace] [--full]",2);
+        var host=Rx(ParseUrl(url.StartsWith("http")?url:"https://"+url)?.Host??"",@"^www\.","");
+        var wsDir=a.Pos.Skip(1).FirstOrDefault()??Path.Combine(Or(Env("WP2CF_WORKSPACE"),Path.Combine(Directory.GetCurrentDirectory(),"wp2cf-sites"))!,host);
+        Directory.CreateDirectory(wsDir);
+        var w=Workspace(RealPath(wsDir));
+        int rc;
+        var so=Console.Out;
+        try{Console.SetOut(TextWriter.Null);rc=await Survey(url,w);}
+        catch(ExitException e){Console.SetOut(so);Log(e.Message);Console.WriteLine($"[wp2cf] survey failed (exit {e.Code})");return e.Code;}
+        finally{Console.SetOut(so);}
+        if(rc==3)return 3;
+        var exportArgs=new List<string>{"--out",w.Root};
+        if(!a.Flag("full"))exportArgs.Add("--sample");
+        foreach(var k in new[]{"max-pages","concurrency"})if(a.Get(k) is {} v){exportArgs.Add("--"+k);exportArgs.Add(v);}
+        await Export(w,new Args([..exportArgs]));
+        Scaffold(w,new Args(["--out",w.Root]),save:true);
+        Console.SetOut(TextWriter.Null);
+        int vr;
+        try{Build(w,false);vr=Verify(w,false);}finally{Console.SetOut(so);}
+        if(vr!=0)Console.WriteLine("[wp2cf] verify reported problems (migration/verify.json)");
         if(Env("WP2CF_NO_COMPARE")!="1")
         {
             await using var server=new LocalServer(w.Root+"/dist");
-            await Compare(w,new Args([]),server.Url);
+            Console.SetOut(TextWriter.Null);
+            try{if(await Compare(w,new Args(["--n","12"]),server.Url)!=0){Console.SetOut(so);Console.WriteLine("[wp2cf] compare failed or skipped (see output above)");}}
+            catch(ExitException e){Console.SetOut(so);Log(e.Message);Console.WriteLine("[wp2cf] compare failed or skipped (see output above)");}
+            finally{Console.SetOut(so);}
         }
         string? preview=null;
-        if(verification==0&&Env("WP2CF_NO_DEPLOY")!="1"&&Env("CLOUDFLARE_API_TOKEN")!="")preview=await Deploy(w,"preview");
-        Summary(w,preview);
-        return verification;
+        if(Env("WP2CF_NO_DEPLOY")!="1")
+        {
+            if(Env("CLOUDFLARE_API_TOKEN")!="")
+            {
+                try{preview=await Deploy(w,"preview");}catch(ExitException e){Console.WriteLine("[wp2cf] preview deploy failed: "+e.Message);}
+            }
+            else Console.WriteLine("[wp2cf] no Cloudflare credentials — skipped deploy (CLOUDFLARE_API_TOKEN)");
+        }
+        return Summary(w.Root,preview);
     }
     public static async Task<int> Main(string[] args)
     {
@@ -95,16 +103,25 @@ static partial class Pipeline
             await Config();
             switch(cmd)
             {
-                case "survey":return await Survey(a.Pos.FirstOrDefault()??throw Fail("survey requires a URL",2),Out(a,true));
-                case "export":return await Export(Out(a,true),a,a.Flag("sample"));
-                case "scaffold":return Scaffold(Out(a,true),a);
+                case "survey":if(a.Pos.Count==0||Falsy(a.Get("out")))throw Fail("usage: survey.php <url> --out <dir>",2);return await Survey(a.Pos[0],Workspace(a.Get("out")!));
+                case "export":return await Export(Out(a),a);
+                case "scaffold":return Scaffold(Out(a),a);
                 case "build":return Build(Out(a),a.Flag("preview"));
                 case "verify":return Verify(Out(a),a.Flag("strict-links"));
-                case "compare":return await Compare(Out(a),a,a.Get("target")??throw Fail("compare requires --target",2));
+                case "compare":return await Compare(Out(a),a,a.Get("target")??throw Fail("usage: compare.php --out <dir> --target <url>",2));
                 case "deploy":
                     if(a.Pos.Count!=2)throw Fail("usage: wp2cf deploy <workspace> preview",2);
                     Console.WriteLine(await Deploy(Workspace(Path.GetFullPath(a.Pos[0])),a.Pos[1]));return 0;
-                case "summary":return Summary(Workspace(Path.GetFullPath(a.Pos.FirstOrDefault()??".")),a.Pos.Skip(1).FirstOrDefault());
+                case "summary":return Summary(a.Pos.FirstOrDefault()??".",a.Pos.Skip(1).FirstOrDefault());
+                case "_html": // debugging aid: how a file parses and serializes
+                {
+                    var d=H.Dom(File.ReadAllText(a.Pos[0]));
+                    Console.WriteLine(H.Inner(d.Body!)+"\n---\n"+H.Inner(d.Head!));
+                    Console.WriteLine(Json.Enc(JsonValue.Create(H.Text(d.Body)),escapeUnicode:true));
+                    Console.WriteLine(H.Qsa(d,"span").Count);
+                    return 0;
+                }
+                case "_mtrand": { var r=new MtRand(7); var o=new List<int>(); for(int i=0;i<1500;i++)o.Add(r.Range(0,i%40==0?1000000:i%97)); Console.WriteLine(string.Join(",",o)); return 0; }
                 case "migrate":return await Migrate(a);
                 default:Help();return 2;
             }

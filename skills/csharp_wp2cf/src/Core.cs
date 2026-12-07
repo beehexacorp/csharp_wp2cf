@@ -35,18 +35,83 @@ static class P
     /// <summary>PHP `$a ?: $b` for strings.</summary>
     public static string? Or(string? a, string? b) => Falsy(a) ? b : a;
 
-    static readonly Dictionary<(string, RegexOptions), Regex> cache = [];
-    public static Regex R(string pattern, RegexOptions o = RegexOptions.None)
+    static readonly Dictionary<(string, RegexOptions, bool), Regex> cache = [];
+    /// <summary>A regex with PCRE semantics. Without the /u flag (unicode=false), PCRE's \s \w \d \b are ASCII-only, so
+    /// they are rewritten to explicit ASCII classes (.NET's are Unicode). With /u, PHP enables UCP: Unicode classes like .NET.</summary>
+    public static Regex R(string pattern, RegexOptions o = RegexOptions.None, bool unicode = false)
     {
         lock (cache)
         {
-            if (!cache.TryGetValue((pattern, o), out var r)) cache[(pattern, o)] = r = new Regex(pattern, o | RegexOptions.CultureInvariant);
+            if (!cache.TryGetValue((pattern, o, unicode), out var r))
+                cache[(pattern, o, unicode)] = r = new Regex(unicode ? pattern : Pcre(pattern), o | RegexOptions.CultureInvariant);
             return r;
         }
+    }
+    public static string Pcre(string p)
+    {
+        const string ws = @" \t\n\x0B\f\r", wc = "A-Za-z0-9_";
+        var sb = new StringBuilder(); bool inClass = false;
+        for (int i = 0; i < p.Length; i++)
+        {
+            char c = p[i];
+            if (c == '\\' && i + 1 < p.Length)
+            {
+                char n = p[i + 1];
+                string? rep = (n, inClass) switch
+                {
+                    ('s', true) => ws, ('s', false) => "[" + ws + "]", ('S', false) => "[^" + ws + "]",
+                    ('w', true) => wc, ('w', false) => "[" + wc + "]", ('W', false) => "[^" + wc + "]",
+                    ('d', true) => "0-9", ('d', false) => "[0-9]", ('D', false) => "[^0-9]",
+                    ('b', false) => "(?:(?<=[" + wc + "])(?![" + wc + "])|(?<![" + wc + "])(?=[" + wc + "]))",
+                    _ => null,
+                };
+                if (rep != null) sb.Append(rep); else sb.Append(c).Append(n);
+                i++; continue;
+            }
+            if (!inClass && c == '[')
+            {
+                inClass = true; sb.Append(c);
+                if (i + 1 < p.Length && p[i + 1] == '^') { sb.Append('^'); i++; }
+                if (i + 1 < p.Length && p[i + 1] == ']') { sb.Append(@"\]"); i++; }
+                continue;
+            }
+            if (inClass && c == ']') inClass = false;
+            sb.Append(c);
+        }
+        return sb.ToString();
     }
     public static bool Has(string input, string pattern, RegexOptions o = RegexOptions.None) => R(pattern, o).IsMatch(input);
     public static string Rx(string input, string pattern, string repl, RegexOptions o = RegexOptions.None) => R(pattern, o).Replace(input, repl);
     public static string Rx(string input, string pattern, MatchEvaluator f, RegexOptions o = RegexOptions.None) => R(pattern, o).Replace(input, f);
+    /// <summary>preg_replace('/\s+/u', ' ', $s)</summary>
+    public static string CollapseU(string s) => R(@"\s+", RegexOptions.None, true).Replace(s, " ");
+    /// <summary>preg_replace('/\s+/', ' ', $s) (ASCII whitespace)</summary>
+    public static string Collapse(string s) => R(@"\s+").Replace(s, " ");
+
+    static readonly Regex EntRe = new(@"&(?:#([0-9]+)|#[xX]([0-9a-fA-F]+)|([A-Za-z][A-Za-z0-9]*));", RegexOptions.CultureInvariant);
+    /// <summary>PHP html_entity_decode() defaults (ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML401): `&amp;name;` (HTML 4 names, not &amp;apos;)
+    /// and numeric references, always with the semicolon.</summary>
+    public static string HtmlEntityDecode(string s)
+    {
+        if (!s.Contains('&')) return s;
+        return EntRe.Replace(s, m =>
+        {
+            if (m.Groups[3].Success)
+            {
+                var name = m.Groups[3].Value;
+                if (name == "apos") return m.Value;
+                var d = System.Net.WebUtility.HtmlDecode(m.Value);
+                return d == m.Value ? m.Value : d;
+            }
+            long cp;
+            try { cp = m.Groups[1].Success ? long.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : Convert.ToInt64(m.Groups[2].Value, 16); }
+            catch (OverflowException) { return m.Value; }
+            catch (FormatException) { return m.Value; }
+            bool ok = cp is 0x09 or 0x0A or 0x0D or >= 0x20 and <= 0x7E or >= 0xA0 and <= 0xD7FF or >= 0xE000 and <= 0x10FFFF;
+            if (cp == 0x27) return "'";
+            return ok ? char.ConvertFromUtf32((int)cp) : m.Value;
+        });
+    }
 
     /// <summary>base_convert(substr(sha1($s), 0, 12), 16, 36)</summary>
     public static string Hash36(string s)
@@ -105,6 +170,8 @@ static class P
     }
     public static string Gmdate() => DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'+00:00'", CultureInfo.InvariantCulture);
 
+    /// <summary>PHP strtolower(): ASCII only.</summary>
+    public static string AsciiLower(string s) => string.Create(s.Length, s, (span, src) => { for (int i = 0; i < src.Length; i++) span[i] = src[i] is >= 'A' and <= 'Z' ? (char)(src[i] + 32) : src[i]; });
     public static string Slugify(string s)
     {
         s = s.ToLowerInvariant().Replace("đ", "d");
@@ -191,7 +258,7 @@ static class P
     /// <summary>Resolve u against base like new URL(u, base). Returns parsed parts (host lowercased, dot segments removed) or null.</summary>
     public static Url? ResolveUrl(string u, string @base)
     {
-        u = Trim(System.Net.WebUtility.HtmlDecode(u));
+        u = Trim(HtmlEntityDecode(u));
         if (u == "" || Has(u, "^(mailto|tel|javascript|data|sms):", RegexOptions.IgnoreCase)) return null;
         if (u.StartsWith("//")) u = (ParseUrl(@base)?.Scheme ?? "https") + ":" + u;
         var b = ParseUrl(@base);
@@ -210,7 +277,7 @@ static class P
         foreach (var s in (p.Path ?? "/").Split('/')) { if (s == "..") { if (segs.Count > 0) segs.RemoveAt(segs.Count - 1); } else if (s != ".") segs.Add(s); }
         var path = string.Join('/', segs);
         if (path == "" || path[0] != '/') path = "/" + path.TrimStart('/');
-        return p with { Path = path, Host = p.Host.ToLowerInvariant() };
+        return p with { Path = path, Host = AsciiLower(p.Host) };
     }
     /// <summary>Path of a URL if it belongs to the site, else null. Keeps trailing slash, drops query/hash.</summary>
     public static string? SitePath(string? u, string @base, IList<string> hosts)
@@ -221,16 +288,15 @@ static class P
         return DecodedPath(p.Path!);
     }
 
-    static string? DecodedPath(string p)
+    /// <summary>Percent-decode a URL path and remove dot segments again (decoded_path() in PHP). Null for NUL bytes.</summary>
+    public static string? DecodedPath(string path)
     {
-        var decoded=RawUrlDecode(p);
-        if(decoded.Contains('\\')||decoded.Any(char.IsControl))return null;
-        var parts=new List<string>();
-        foreach(var part in decoded.Split('/'))
-            if(part==".."){if(parts.Count>1)parts.RemoveAt(parts.Count-1);}
-            else if(part!=".")parts.Add(part);
-        var result=string.Join('/',parts);
-        return "/"+result.TrimStart('/');
+        var d = RawUrlDecode(path);
+        if (d.Contains('\0')) return null;
+        var segs = new List<string>();
+        foreach (var s in d.Split('/')) { if (s == "..") { if (segs.Count > 1) segs.RemoveAt(segs.Count - 1); } else if (s != ".") segs.Add(s); }
+        d = string.Join('/', segs);
+        return (d == "" || d[0] != '/') ? "/" + d.TrimStart('/') : d;
     }
 
     public const string ContentQuery = @"^(query-[0-9]+-page|paged|page|page_id|p|cat|tag|author|m|year|monthnum|day|cpage|e-page-[A-Za-z0-9_-]+|product-page)$";
@@ -369,12 +435,14 @@ static class Json
                 break;
         }
     }
-    /// <summary>PHP (serialize_precision -1) writes floats with a ".0" when integral.</summary>
+    /// <summary>PHP json_encode (serialize_precision -1): 100.0 is written as 100, 1e20 as 1.0e+20.</summary>
     static string Dbl(double d)
     {
         if (double.IsNaN(d) || double.IsInfinity(d)) return "0";
-        if (d == Math.Floor(d) && Math.Abs(d) < 1e15) return d.ToString("0", CultureInfo.InvariantCulture) + ".0";
-        return d.ToString("R", CultureInfo.InvariantCulture).Replace("E", "e");
+        if (d == Math.Floor(d) && Math.Abs(d) < 1e15) return d.ToString("0", CultureInfo.InvariantCulture);
+        var r = d.ToString("R", CultureInfo.InvariantCulture);
+        if (r.Contains('E')) { var parts = r.Split('E'); var m = parts[0].Contains('.') ? parts[0] : parts[0] + ".0"; var e = int.Parse(parts[1], CultureInfo.InvariantCulture); r = m + "e" + (e < 0 ? "-" : "+") + Math.Abs(e); }
+        return r;
     }
     static void Str(StringBuilder sb, string s, bool sl, bool uni)
     {
@@ -460,6 +528,7 @@ static class Json
         foreach (var k in path) { if (n is JsonObject o && o.TryGetPropertyValue(k, out var x)) n = x; else return null; }
         return n;
     }
+    public static JsonNode? At0(JsonNode? n, int i) => n is JsonArray a && i < a.Count ? a[i] : n is JsonObject o && o.TryGetPropertyValue(i.ToString(), out var x) ? x : null;
     public static JsonArray StrArr(IEnumerable<string?> xs) { var a = new JsonArray(); foreach (var x in xs) a.Add(x == null ? null : JsonValue.Create(x)); return a; }
     public static List<string> Strings(JsonNode? n) => Vals(n).Select(Str).Where(s => s != null).Select(s => s!).ToList();
     public static JsonNode? C(JsonNode? n) => n?.DeepClone();
