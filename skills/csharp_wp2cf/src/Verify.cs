@@ -229,7 +229,7 @@ static partial class Pipeline
         string skipped = HasValue(first, "skipped") ? "skipped: " + Sx(first, "reason") : (c.Count > 0 ? "no screenshots succeeded (see migration/compare/report.json)" : "skipped");
         JsonNode visual = d.Count > 0 ? new JsonObject
         {
-            ["avgDiffPct"] = Math.Round(d.Sum(x => x["diffPct"]!.GetValue<double>()) / d.Count, 2, MidpointRounding.AwayFromZero),
+            ["avgDiffPct"] = Math.Round(d.Sum(x => (double)(Json.At(x, "diffPct")!.GetValue<double>())) / d.Count, 2, MidpointRounding.AwayFromZero),
             ["worst"] = Json.StrArr(d.Take(5).Select(x => $"{Sx(x, "viewport")} {Sx(x, "path")} {Sx(x, "diffPct")}%")),
         } : JsonValue.Create(skipped);
         Console.WriteLine(Json.Enc(new JsonObject

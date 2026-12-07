@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
+# wp2cf command line entry point (C# edition): builds skills/csharp_wp2cf/src when a source is newer than the build.
 set -e
 root=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 dotnet=$(command -v dotnet || printf '%s/.dotnet/dotnet' "$HOME")
 export WP2CF_SKILL_DIR="$root/skills/csharp_wp2cf"
-"$dotnet" build "$WP2CF_SKILL_DIR/src/Wp2cf.csproj" -c Release --nologo >&2
-exec "$dotnet" "$WP2CF_SKILL_DIR/src/bin/Release/net9.0/wp2cf.dll" "$@"
+src="$WP2CF_SKILL_DIR/src"
+dll="$src/bin/Release/net9.0/wp2cf.dll"
+if [ ! -f "$dll" ] || [ -n "$(find "$src" -maxdepth 1 \( -name '*.cs' -o -name '*.csproj' \) -newer "$dll" -print -quit)" ]; then
+  "$dotnet" build "$src/Wp2cf.csproj" -c Release --nologo -v q >&2
+fi
+exec "$dotnet" "$dll" "$@"

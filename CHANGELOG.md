@@ -1,8 +1,12 @@
 # Changelog
 
-## 0.1.0
+## 0.1.0 — early
+
+- Status early: byte-identical `content/`, `public/` and `dist/` with php_wp2cf 0.1.3 on the rich-fixture pipeline test and on an offline re-export of a real Bricks site.
+- Export, survey, scaffold, build, verify, summary and compare ported line by line from php_wp2cf (PHP regex, string, sorting, JSON, HTML serialization and mt_rand semantics).
+- `migrate` follows run.sh: exit 0 after the summary even when verify reports problems; builds without noindex unless `PUBLIC_PREVIEW=1`.
 
 - Early C# port of the PHP wp2cf pipeline, with the same CLI name, configuration file and exported content format.
 - WordPress survey, REST-assisted crawl, shell and fragment deduplication, static HTML build, URL coverage checks and browser pixel comparisons.
 - Workers.dev preview configuration with noindex. Production deployment is not implemented.
-- Build parity and local WordPress sample tests against the PHP edition.
+- Parity tests against the PHP edition: pipeline (rich fixture), export (saved workspace, offline), build and sample.

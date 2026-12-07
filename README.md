@@ -2,7 +2,7 @@
 
 Migrate a public WordPress site to static HTML on Cloudflare Workers. wp2cf keeps the original URL paths and theme assets, checks coverage against the old site, and compares the result visually in a browser.
 
-**Status — early (0.1.0).** This port has local fixture tests against the PHP edition. Coverage is measured against discovered URLs, not against every URL WordPress could serve. Verify a real site before any cutover.
+**Status — early (0.1.0).** On the parity tests below, this port writes byte-identical `content/`, `public/` and `dist/` to the PHP edition (php_wp2cf 0.1.3). Coverage is measured against discovered URLs, not against every URL WordPress could serve. Verify a real site before any cutover.
 
 ## Names
 
@@ -15,11 +15,15 @@ Migrate a public WordPress site to static HTML on Cloudflare Workers. wp2cf keep
 
 ## C#, PHP and Astro
 
-- **csharp_wp2cf** uses .NET 9+, HttpClient and AngleSharp. It builds HTML directly and computes pixel diffs in C#. Node is used only for Playwright screenshots and Wrangler deployments.
-- **php_wp2cf** uses PHP with curl, Dom and GD. Both editions write HTML with JSON-valued frontmatter, `content/_data/shells.json`, `fragments.json` and same-path assets in `public/`. They can build the same exported workspace. AngleSharp and PHP's DOM can serialize some markup differently, so independently exported trees are not expected to be byte-identical.
+- **csharp_wp2cf** is a line-by-line port of php_wp2cf to .NET 9+ (HttpClient, AngleSharp). It builds HTML directly and computes pixel diffs in C#. Node is used only for Playwright screenshots and Wrangler deployments.
+- **php_wp2cf** is the reference: PHP with curl, Dom and GD. Both editions write HTML with JSON-valued frontmatter, `content/_data/shells.json`, `fragments.json` and same-path assets in `public/`, and given the same site they produce the same bytes. To get there the C# edition follows PHP rules on purpose: parsing with scripting off, PHP's HTML serialization (attribute values escape only `&`, `"` and U+00A0; template content serialized; xlink/xml prefixes), ASCII-only `\s \w \d \b` in regexes without `/u`, PHP `trim`/`strtolower`/`substr` byte semantics, `html_entity_decode` (HTML 4 names, no `&apos;`), strcmp byte order with stable sorts, `json_encode` formatting (empty map as `[]`, `100.0` as `100`, `\uXXXX` in the query-alias script) and PHP's `mt_srand(7)`/`mt_rand` for compare sampling.
 - **wp2cf** uses a Node/Astro site scaffold. Neither the C# nor PHP edition needs Astro or a runtime framework on Cloudflare.
 
-This release explicitly supports **workers.dev preview only**. It does not deploy to a custom domain or change DNS. C# builds retain earlier output in sibling backup directories rather than deleting it.
+Differences from php_wp2cf: `deploy` supports the **workers.dev preview only** (no production, no custom domain or DNS change); `migrate` serves `dist/` for the visual compare with a built-in .NET server instead of `php -S`; `scripts/shot.mjs` marks a screenshot failed when the page answers with an HTTP error.
+
+### Dependencies
+
+AngleSharp is the only NuGet package: .NET has no built-in HTML5 parser, and AngleSharp implements the WHATWG tree builder and CSS selectors, so pages parse into the same DOM as PHP's Lexbor-based `Dom\HTMLDocument`. Serialization is done by wp2cf itself to match PHP byte for byte. PNG decoding/encoding, JSON writing and the Mersenne Twister are small in-repo code.
 
 ## Install
 
@@ -77,6 +81,21 @@ Forms, search, new comments, checkout and login do not become working static fea
 
 ## Tests
 
-With a sibling PHP checkout (or `PHP_WP2CF_REPO=/path/to/php_wp2cf`), run `tests/build-parity.sh` to compare output byte for byte, including sitemap, RSS, assets and preview headers. Pass a workspace as the only argument to test an existing export. Run `tests/sample-parity.sh` for coverage and desktop/mobile visual metrics on a deterministic loopback WordPress fixture. No credentials or deploy are used. On the fixture both editions covered 3/3 URLs with a 0.00% average visual diff across 6 desktop/mobile comparisons. The shared fixture export produced 11 byte-identical build files. Run `tests/full-smoke.sh` for the full crawl, query aliases, nested CSS assets and non-WordPress rejection.
+All tests need a sibling PHP checkout (or `PHP_WP2CF_REPO=/path/to/php_wp2cf`), use `WP2CF_CONFIG=/dev/null` and `WP2CF_NO_DEPLOY=1`, and never contact a public site.
 
-[MIT](LICENSE)
+| Test | What it checks |
+| :-- | :-- |
+| `tests/pipeline-parity.sh` | Full and sample `migrate` of both editions on the rich loopback fixture (`tests/fixture.py --rich`: Vietnamese percent-encoded URLs, entities, nbsp, inline SVG with xlink, `<template>`, `<noscript>`, srcset, relative images, forms, `?paged=2` and `?query-9-page=2` links, a Vietnamese page with a pagination alias); diffs `content/`, `public/`, `dist/` and prints coverage and visual diff |
+| `tests/export-parity.sh <workspace>` | Re-runs `export --no-crawl`, `scaffold` and `build` of both editions on copies of a saved workspace, offline (all HTTP goes to a closed local proxy port, saved `public/` reused) |
+| `tests/build-parity.sh [workspace]` | `build --preview` of both editions on one exported workspace |
+| `tests/sample-parity.sh` | Sample run of both editions on the basic fixture: 3/3 coverage and 6 visual comparisons |
+| `tests/full-smoke.sh` | Full crawl, query aliases, nested CSS assets and non-WordPress rejection (exit 3) |
+
+Results on 2026-12-07:
+
+| Edition | URL coverage (sample, rich fixture) | Average visual diff (6 desktop/mobile comparisons) |
+| :-- | :-- | :-- |
+| C# | 100% (3/3) | 0.00% |
+| PHP | 100% (3/3) | 0.00% |
+
+`pipeline-parity.sh`: full run 12 content, 10 public, 21 dist files identical; sample run 7, 9 and 15 files identical. `export-parity.sh` on a saved sample workspace of a real Bricks site: 7 content, 163 public and 169 dist files identical.
