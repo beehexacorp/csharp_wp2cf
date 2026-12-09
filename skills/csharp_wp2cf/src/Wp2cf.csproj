@@ -10,7 +10,27 @@
     <Version>0.1.0</Version>
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- NuGet dotnet tool: dotnet tool install -g Beehexa.Wp2cf -->
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>wp2cf</ToolCommandName>
+    <PackageId>Beehexa.Wp2cf</PackageId>
+    <Authors>Beehexa Corp</Authors>
+    <Description>wp2cf (C# edition): migrate a public WordPress site to static HTML on Cloudflare Workers, keeping every URL.</Description>
+    <PackageTags>wordpress;cloudflare;workers;static-site;migration;dotnet-tool</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://github.com/beehexacorp/csharp_wp2cf</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/beehexacorp/csharp_wp2cf</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)'=='true'">true</ContinuousIntegrationBuild>
   </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../../README.md" Pack="true" PackagePath="/" />
+    <Content Include="../scripts/shot.mjs" Link="scripts/shot.mjs" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="AngleSharp" Version="1.11.0" />
   </ItemGroup>
