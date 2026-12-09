@@ -19,7 +19,7 @@
     <PackageTags>wordpress;cloudflare;workers;static-site;migration;dotnet-tool</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageProjectUrl>https://github.com/beehexacorp/csharp_wp2cf</PackageProjectUrl>
+    <PackageProjectUrl>https://www.beehexa.com/resources/open-source/csharp_wp2cf/</PackageProjectUrl>
     <RepositoryUrl>https://github.com/beehexacorp/csharp_wp2cf</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>

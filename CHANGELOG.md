@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- NuGet package page links to the project page on beehexa.com (`PackageProjectUrl`); the source repository link stays on GitHub. The packaged README now carries the related beehexa.com articles.
 - Packaged as the `Beehexa.Wp2cf` .NET tool for NuGet (`dotnet tool install -g Beehexa.Wp2cf`); `scripts/shot.mjs` ships inside the package. Publishing runs from a `v*` tag through nuget.org trusted publishing.
 
 ## 0.1.0 — early
