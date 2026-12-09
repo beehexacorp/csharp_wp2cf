@@ -1,5 +1,7 @@
 # wp2cf (C# edition)
 
+`wp2cf` stands for WP (WordPress) to CF (Cloudflare).
+
 Migrate a public WordPress site to static HTML on Cloudflare Workers. wp2cf keeps the original URL paths and theme assets, checks coverage against the old site, and compares the result visually in a browser.
 
 **Status — early (0.1.0).** On the parity tests below, this port writes byte-identical `content/`, `public/` and `dist/` to the PHP edition (php_wp2cf 0.1.3). Coverage is measured against discovered URLs, not against every URL WordPress could serve. Verify a real site before any cutover.

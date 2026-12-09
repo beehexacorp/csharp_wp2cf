@@ -10,6 +10,8 @@ metadata:
 
 # csharp_wp2cf
 
+`wp2cf` stands for WP (WordPress) to CF (Cloudflare).
+
 Use the repo's `bin/wp2cf` (two levels above the real path of this skill directory), or `wp2cf` on PATH. C# implements survey, REST and HTML crawl, export, shell detection, asset downloads, scaffold, build, verification, pixel diff and orchestration. AngleSharp parses HTML and HttpClient fetches pages. No Astro or ASP.NET. It is a line-by-line port of php_wp2cf 0.1.3 and writes byte-identical content/, public/ and dist/ on the parity tests (see README). Node remains for `scripts/shot.mjs` (Playwright browser capture) and `npx wrangler@4` (Cloudflare deployment).
 
 1. Confirm authorization to migrate the site. Use `WP2CF_NO_DEPLOY=1 wp2cf migrate <url> <workspace>` for a local sample, or add `--full` for a complete crawl. Keep concurrency low on small origins. The shared config is `~/.config/wp2cf/env`.
