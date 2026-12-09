@@ -108,3 +108,10 @@ Results on 2026-12-07:
 | PHP | 100% (3/3) | 0.00% |
 
 `pipeline-parity.sh`: full run 12 content, 10 public, 21 dist files identical; sample run 7, 9 and 15 files identical. `export-parity.sh` on a saved sample workspace of a real Bricks site: 7 content, 163 public and 169 dist files identical.
+
+## Read more on beehexa.com
+
+- [We Moved a 216-Page WordPress Site to Static: Full Results](https://www.beehexa.com/blog/wordpress-to-static-benchmark/), the benchmark behind the numbers
+- [Convert WordPress to a Static Site: 4 Methods Compared](https://www.beehexa.com/blog/wordpress-to-static-site/)
+- [How to Migrate a WordPress Site to a New Host, or to a Static Site](https://www.beehexa.com/blog/migrate-wordpress-site/)
+- [About this edition and the other wp2cf editions](https://www.beehexa.com/resources/open-source/csharp_wp2cf/)
