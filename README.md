@@ -11,7 +11,7 @@ Migrate a public WordPress site to static HTML on Cloudflare Workers. wp2cf keep
 | What | Name |
 | :-- | :-- |
 | Command line | `wp2cf` |
-| .NET executable | `wp2cf` (source build, no published NuGet tool) |
+| .NET tool (NuGet) | `Beehexa.Wp2cf`, command `wp2cf` |
 | Claude Code skill | `csharp_wp2cf` (type `/csharp_wp2cf <url>`) |
 | Repository | `beehexacorp/csharp_wp2cf` |
 
@@ -29,7 +29,14 @@ AngleSharp is the only NuGet package: .NET has no built-in HTML5 parser, and Ang
 
 ## Install
 
-Use the .NET 9 or newer SDK and Bash. Visual comparison needs Node plus Playwright/Chromium, or a Chrome/Chromium binary. A Cloudflare token and Node with `npx` are needed only to deploy.
+As a .NET tool from NuGet (needs the .NET 9 or newer SDK):
+
+```bash
+dotnet tool install -g Beehexa.Wp2cf
+wp2cf --version
+```
+
+Or from source. Use the .NET 9 or newer SDK and Bash. Visual comparison needs Node plus Playwright/Chromium, or a Chrome/Chromium binary. A Cloudflare token and Node with `npx` are needed only to deploy.
 
 ```bash
 git clone https://github.com/beehexacorp/csharp_wp2cf.git

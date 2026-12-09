@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Packaged as the `Beehexa.Wp2cf` .NET tool for NuGet (`dotnet tool install -g Beehexa.Wp2cf`); `scripts/shot.mjs` ships inside the package. Publishing runs from a `v*` tag through nuget.org trusted publishing.
+
 ## 0.1.0 — early
 
 - Status early: byte-identical `content/`, `public/` and `dist/` with php_wp2cf 0.1.3 on the rich-fixture pipeline test and on an offline re-export of a real Bricks site.

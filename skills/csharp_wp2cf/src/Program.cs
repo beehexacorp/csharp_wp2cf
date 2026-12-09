@@ -6,7 +6,7 @@ namespace Wp2cf;
 static partial class Pipeline
 {
     static bool Explicit(string key)=>Environment.GetEnvironmentVariable(key)!=null;
-    static string SkillDir=>Or(Env("WP2CF_SKILL_DIR"),Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../..")))!;
+    static string SkillDir=>Or(Env("WP2CF_SKILL_DIR"),File.Exists(Path.Combine(AppContext.BaseDirectory,"scripts","shot.mjs"))?AppContext.BaseDirectory:Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../..")))!;
     static async Task<(int Code,string Output,string Error)> Run(string file,IEnumerable<string> args,string? cwd=null,TimeSpan? time=null)
     {
         var psi=new ProcessStartInfo(file){RedirectStandardOutput=true,RedirectStandardError=true,UseShellExecute=false};
