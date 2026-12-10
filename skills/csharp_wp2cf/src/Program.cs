@@ -98,7 +98,7 @@ static partial class Pipeline
         {
             var cmd=args.FirstOrDefault()??"help";
             var a=new Args(args.Skip(1).ToArray());
-            if(cmd is "version" or "--version"){Console.WriteLine("0.1.0");return 0;}
+            if(cmd is "version" or "--version"){Console.WriteLine(Ver);return 0;}
             if(cmd is "help" or "--help" or "-h"){Help();return 0;}
             await Config();
             switch(cmd)
@@ -129,8 +129,10 @@ static partial class Pipeline
         catch(ExitException e){Log(e.Message);return e.Code;}
         catch(Exception e){Log(e.Message);return 1;}
     }
-    static void Help()=>Console.WriteLine("""
-        wp2cf 0.1.0 (C#) — WordPress to Cloudflare Workers static assets
+    // Version comes from the assembly (csproj <Version>, or /p:Version from the v* tag in CI), without the +commit suffix.
+    static string Ver=>(typeof(Pipeline).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute),false).FirstOrDefault() as System.Reflection.AssemblyInformationalVersionAttribute)?.InformationalVersion.Split('+')[0]??"0.0.0";
+    static void Help()=>Console.WriteLine($"""
+        wp2cf {Ver} (C#) — WordPress to Cloudflare Workers static assets
         migrate <url> [workspace] [--full]
         survey <url> --out <ws>
         export --out <ws> [--sample] [--no-crawl] [--max-pages N] [--concurrency N]

@@ -4,7 +4,7 @@ description: Migrate an authorized public WordPress site to static Cloudflare Wo
 license: MIT
 compatibility: .NET 9+ SDK and Bash. Playwright with Chromium or Chrome/Chromium for visual compare. Node and an existing Cloudflare token for a Workers preview.
 metadata:
-  version: "0.1.0"
+  version: "0.1.1"
   derived-from: php_wp2cf 0.1.3
 ---
 
